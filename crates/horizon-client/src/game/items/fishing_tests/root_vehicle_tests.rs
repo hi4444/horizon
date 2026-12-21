@@ -180,7 +180,7 @@ fn a_flying_hook_skips_non_mob_passengers_of_the_anglers_root_vehicle() {
             game.boats.push(super::super::boats::Boat::new(
                 51,
                 "oak".into(),
-                Vec3::new(1.6, 64.6, 0.5),
+                Vec3::new(2.2, 64.6, 0.5),
                 0.0,
             ));
             game.link_loaded_passenger(51, 50);
