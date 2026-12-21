@@ -31,6 +31,9 @@ use std::time::{Duration, Instant};
 /// How far behind its schedule a region may fall before it skips ahead instead of catching up (vanilla's
 /// `MinecraftServer.OVERLOADED_THRESHOLD_NANOS`).
 const OVERLOADED: Duration = Duration::from_secs(2);
+/// How often a region with chunks loading takes in what the workers finished, between its ticks: at most four
+/// more passes a tick, and a chunk's next step starts within this long.
+const PUMP_PERIOD: Duration = Duration::from_millis(10);
 
 /// How long a region may run one tick before the watchdog lets it go (`HORIZON_REGION_WATCHDOG_MS`, 60 s as
 /// vanilla's `max-tick-time`).
@@ -86,6 +89,9 @@ pub(super) struct CellState {
     game: Option<Box<Game<'static>>>,
     /// Its thread is in a tick, since then.
     ticking: Option<Instant>,
+    /// Its thread holds the game between two ticks to take in loaded chunks ([`Game::pump_region_chunks`]): a
+    /// moment only, so [`RegionCell::take`] waits for it instead of finding the region in a tick.
+    pumping: bool,
     /// The server's thread waits for the game: the region parks after its tick and starts no other until given it
     /// back.
     pub(super) wanted: bool,
@@ -176,6 +182,13 @@ impl RegionCell {
             }
             if st.retired || !st.thread {
                 return Ok(None);
+            }
+            if st.pumping {
+                st = self
+                    .wake
+                    .wait(st)
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                continue;
             }
             match wait {
                 None => return Ok(None),
@@ -394,6 +407,50 @@ impl RegionCell {
         }
     }
 
+    /// The chunks the region's workers finished since its last tick, taken in and the next jobs handed out, as
+    /// the server's thread does while it waits for its next tick (`Game::pump_chunks`). Once a tick each step of
+    /// a chunk (generation, decoration, the final column, light) waited for the next tick.
+    fn pump<'a>(
+        &'a self,
+        mut st: MutexGuard<'a, CellState>,
+        block_states: &mut BlockStateScope,
+    ) -> MutexGuard<'a, CellState> {
+        if st.wanted || st.retired || st.failed.is_some() {
+            return st;
+        }
+        let Some(mut w) = st.game.take_if(|w| w.streaming.has_results()) else {
+            return st;
+        };
+        st.pumping = true;
+        st.ticking = Some(Instant::now());
+        drop(st);
+        block_states.sync(w.pack.assets.registry);
+        Game::sync_block_change_causes();
+        let scope = w.regions.pass_owner.scope();
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            w.pump_region_chunks().map_err(|e| e.to_string())
+        }))
+        .unwrap_or_else(|_| Err("a region thread panicked".to_owned()));
+        drop(scope);
+        let mut st = self.lock();
+        st.pumping = false;
+        st.ticking = None;
+        if let Err(e) = result {
+            st.failed = Some(e);
+        }
+        if self.abandoned.load(Ordering::Acquire) {
+            // Let go while it pumped: as after a tick, nothing of it is saved or kept.
+            if let Some(link) = w.regions.link.as_ref() {
+                link.shared.map.release_all(link.id);
+            }
+            std::mem::forget(w);
+        } else {
+            st.game = Some(w);
+        }
+        self.wake.notify_all();
+        st
+    }
+
     /// The region's thread: a tick whenever one is due and the game is parked, until it is let go.
     fn run(self: Arc<Self>) {
         // The mods' phase and load-bound block-state index are each thread's own: a region ticks
@@ -416,11 +473,21 @@ impl RegionCell {
                         let now = Instant::now();
                         match st.next {
                             Some(at) if at > now => {
+                                let loading =
+                                    st.game.as_ref().is_some_and(|w| w.streaming.busy());
+                                let most = if loading {
+                                    PUMP_PERIOD
+                                } else {
+                                    horizon_threads::RELEASE_POLL
+                                };
                                 st = self
                                     .wake
-                                    .wait_timeout(st, (at - now).min(horizon_threads::RELEASE_POLL))
+                                    .wait_timeout(st, (at - now).min(most))
                                     .unwrap_or_else(std::sync::PoisonError::into_inner)
                                     .0;
+                                if loading && Instant::now() < at {
+                                    st = self.pump(st, &mut block_states);
+                                }
                             }
                             _ => break,
                         }
@@ -563,6 +630,17 @@ impl RegionCell {
 }
 
 impl Game<'_> {
+    /// One pass of the chunk pipeline between this region's ticks.
+    pub(super) fn pump_region_chunks(&mut self) -> super::Result<()> {
+        if self.region_abandoned() {
+            return Ok(());
+        }
+        self.with_residency_tick(|w| {
+            w.update_world();
+            Ok(())
+        })
+    }
+
     /// How long one tick of this region game is: the tick rate's, nothing while it sprints.
     fn region_tick_interval(&self) -> Duration {
         if self.clock.sprinting() {

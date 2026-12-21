@@ -2582,6 +2582,10 @@ impl Streaming {
             || !self.meshing.is_empty()
             || self.pending() != 0
     }
+    /// Whether the workers have finished something the next update takes in.
+    pub fn has_results(&self) -> bool {
+        !self.deferred.is_empty() || self.shared.done.has_pending()
+    }
     /// Columns a parked server must sweep and work still to collect after its
     /// last full column leaves. A proto checked out to a save comes back on
     /// completion; a late light result can outlive its column.
