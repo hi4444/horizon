@@ -233,6 +233,7 @@ fn a_flying_hook_skips_non_mob_passengers_of_the_anglers_root_vehicle() {
                 stuck: Vec3::ZERO,
                 in_water: false,
                 owner: None,
+                primer: None,
                 guest: None,
                 no_gravity: false,
                 power: 4.0,
