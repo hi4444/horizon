@@ -87,6 +87,9 @@ pub(super) struct Hook {
     pub(super) previous: Vec3,
     velocity: Vec3,
     state: State,
+    /// `Projectile.leftOwner`: set once the bobber has cleared the angler's
+    /// vehicle tree, which it may hit from then on.
+    left_owner: bool,
     last_deflected_by: Option<u32>,
     needs_sync: bool,
     tick_count: i32,
@@ -317,6 +320,7 @@ impl Hook {
             previous: start,
             velocity: v,
             state: State::Flying,
+            left_owner: false,
             last_deflected_by: None,
             needs_sync: false,
             tick_count: 0,
@@ -699,6 +703,16 @@ impl Game<'_> {
             return Some(vehicle);
         }
         if let Some(vehicle) = self
+            .resident_entities
+            .general
+            .rows
+            .iter()
+            .find(|r| r.id == id)
+            .and_then(|r| r.mount)
+        {
+            return Some(vehicle);
+        }
+        if let Some(vehicle) = self
             .armor_stands
             .iter()
             .find(|a| a.id == id)
@@ -746,6 +760,39 @@ impl Game<'_> {
             next = self.hook_direct_vehicle(v);
         }
         root
+    }
+    /// Whether `reach` touches the angler or a pickable entity `in_tree`
+    /// (`ItemEntity` is not pickable).
+    fn hook_tree_near(&self, reach: Aabb, in_tree: &impl Fn((u32, Option<u32>)) -> bool) -> bool {
+        let acting = self.lan_acting;
+        self.player_view()
+            .is_some_and(|p| p.bounds.intersects(reach))
+            || self.mobs.iter().any(|m| {
+                m.alive() && m.bounds().intersects(reach) && in_tree((m.id, m.extra.mount))
+            })
+            || self
+                .creatures
+                .hook_targets
+                .iter()
+                .any(|t| t.conn != acting && t.bounds.intersects(reach) && in_tree((t.id, None)))
+            || self.armor_stands.iter().any(|a| {
+                a.health > 0.0
+                    && !a.marker
+                    && a.bounds().intersects(reach)
+                    && in_tree((a.id, a.vehicle))
+            })
+            || self
+                .boats
+                .iter()
+                .any(|b| b.bounds().intersects(reach) && in_tree((b.id, None)))
+            || self
+                .carts
+                .iter()
+                .any(|c| c.bounds().intersects(reach) && in_tree((c.id, None)))
+            || self
+                .tnts
+                .iter()
+                .any(|t| t.id != 0 && t.bounds().intersects(reach) && in_tree((t.id, None)))
     }
     /// `FishingHook.retrieve`: the rod damage it costs.
     fn retrieve_hook(&mut self, rod: &ItemStack) -> u32 {
@@ -1236,9 +1283,21 @@ impl Game<'_> {
                 // the root walk follows non-mob intermediates (a stand, a
                 // slot-linked boat/cart/TNT) instead of stopping at them.
                 let owner_root = self.hook_root_vehicle(hook_owner.0, hook_owner.1);
-                let shares_root = |target: (u32, Option<u32>)| {
+                let in_tree = |target: (u32, Option<u32>)| {
                     self.hook_root_vehicle(target.0, target.1) == owner_root
                 };
+                // `Projectile.checkLeftOwner`, before the move: the rule above
+                // holds only until the bobber's box, grown by its motion and by
+                // 1, touches nothing pickable in the angler's vehicle tree.
+                if !h.left_owner {
+                    let reach = h
+                        .bounds()
+                        .expand_towards(h.velocity)
+                        .inflate(Vec3::new(1.0, 1.0, 1.0));
+                    h.left_owner = !self.hook_tree_near(reach, &in_tree);
+                }
+                let left_owner = h.left_owner;
+                let shares_root = |target: (u32, Option<u32>)| !left_owner && in_tree(target);
                 let guest_vehicle = |conn: Option<u32>| {
                     conn.and_then(|c| {
                         self.lan
@@ -1268,9 +1327,7 @@ impl Game<'_> {
                             self.armor_stands
                                 .iter()
                                 .filter(|a| {
-                                    a.health > 0.0
-                                        && !a.marker
-                                        && !shares_root((a.id, a.vehicle))
+                                    a.health > 0.0 && !a.marker && !shares_root((a.id, a.vehicle))
                                 })
                                 .map(|a| (a.id, a.bounds())),
                         )
@@ -2145,6 +2202,7 @@ impl Hook {
             previous: at,
             velocity: Vec3::ZERO,
             state: State::Flying,
+            left_owner: false,
             last_deflected_by: None,
             needs_sync: false,
             tick_count: 0,

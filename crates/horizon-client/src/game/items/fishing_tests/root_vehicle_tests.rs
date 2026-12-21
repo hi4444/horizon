@@ -33,6 +33,7 @@ fn a_flying_hook_skips_a_fellow_passenger_of_the_anglers_root_vehicle() {
                 h.previous = h.position;
                 h.velocity = Vec3::new(1.0, 0.0, 0.0);
                 h.state = State::Flying;
+                h.left_owner = false;
                 h.tick_count = 0;
                 h.on_ground = false;
             };
@@ -68,6 +69,7 @@ fn cast_hook() -> Hook {
         previous: Vec3::new(1.0, 65.0, 0.5),
         velocity: Vec3::new(1.0, 0.0, 0.0),
         state: State::Flying,
+        left_owner: false,
         last_deflected_by: None,
         needs_sync: false,
         tick_count: 0,
@@ -144,6 +146,7 @@ fn a_flying_hook_skips_non_mob_passengers_of_the_anglers_root_vehicle() {
                 h.previous = h.position;
                 h.velocity = Vec3::new(1.0, 0.0, 0.0);
                 h.state = State::Flying;
+                h.left_owner = false;
                 h.tick_count = 0;
                 h.on_ground = false;
             };
