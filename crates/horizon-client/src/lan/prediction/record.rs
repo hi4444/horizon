@@ -256,7 +256,7 @@ impl Record {
         self.unanswered += 1;
     }
 
-    /// The last server tick pinged to the client.
+    /// The last server tick pinged to the client, if any.
     pub fn last_pinged(&self) -> Option<u64> {
         self.pinged
     }
