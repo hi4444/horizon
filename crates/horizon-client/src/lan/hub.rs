@@ -6530,13 +6530,19 @@ impl Hub {
                     });
                 }
                 S::Pong(p) => {
-                    self.anticheat_pong(i, p.id);
+                    let heard = self.anticheat_pong(i, p.id);
                     let ticks = self.ticks;
                     self.guests.update(i, |g| {
                         // The pings still out when this one was answered, by tick
                         // distance: the record's own count misses those sent before
                         // the first pong made it, and would seed the baseline at 0.
-                        if let Some(last) = g.record.as_deref().and_then(|r| r.last_pinged()) {
+                        // A mod's ping has its own id, which says nothing of the queue.
+                        if let Some(last) = g
+                            .record
+                            .as_deref()
+                            .and_then(|r| r.last_pinged())
+                            .filter(|_| heard)
+                        {
                             let unanswered = last.saturating_sub(u64::from(p.id as u32));
                             match g.chunk_baseline_pings {
                                 None => {

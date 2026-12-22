@@ -160,6 +160,24 @@ fn chunk_pacing_gates_on_end_to_end_ping_backlog_and_preserves_high_rtt_links() 
 }
 
 #[test]
+fn a_mod_pong_leaves_the_chunk_baseline_alone() {
+    let (mut hub, _rx) = hub_with_a_guest();
+    hub.set_anticheat(horizon_anticheat::Config {
+        log: String::new(),
+        ..Default::default()
+    });
+    hub.ticks = 50;
+    hub.guests.update(0, |g| {
+        g.chunk_baseline_pings = Some(8);
+        g.record.get_or_insert_default().pinged(50);
+        g.inbox
+            .push_back(InboxItem::uncredited(S::Pong(Ping { id: 9999 })));
+    });
+    let _ = drain(&mut hub);
+    assert_eq!(hub.guests[0].chunk_baseline_pings, Some(8));
+}
+
+#[test]
 fn chunk_batch_ack_ramps_smoothly_when_healthy_and_decays_when_congested() {
     use horizon_protocol::packets::play::ChunkBatchReceived;
     use std::net::{IpAddr, Ipv4Addr, SocketAddr};
