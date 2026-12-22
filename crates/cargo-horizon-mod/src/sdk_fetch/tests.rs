@@ -489,6 +489,22 @@ fn prepared_sdk_reads_verified_sdk_offline_without_writing() {
 }
 
 #[test]
+fn wasm_boundaries_are_pinned_even_on_a_cache_hit() {
+    let (release, key) = release(None);
+    let base = Base::Folder(release.path().to_owned());
+    let dir = tempfile::tempdir().unwrap();
+    let trust = trusting(key);
+    let sdk = fetch(&base, &trust, BUILD, &dir.path().join("cache"), false).unwrap();
+    assert_eq!(boundary_from(&base, &trust, &sdk).unwrap().core, "original");
+    let file = release.path().join(format!("sdk-{BUILD}/calls.json"));
+    let changed = br#"{"schema":1,"core":"tampered","core_owned":[],"calls":[]}"#;
+    fs::write(&file, changed).unwrap();
+    assert_eq!(boundary_from(&base, &trust, &sdk).unwrap().core, "original");
+    fs::write(sdk.dir.join("calls.json"), changed).unwrap();
+    assert!(boundary_from(&base, &trust, &sdk).is_err());
+}
+
+#[test]
 fn prepared_sdk_refuses_missing_stale_corrupt_or_linked_sdk_without_writing() {
     // Missing .horizon/sdk: fails naming preparation command and creates nothing.
     let missing = tempfile::tempdir().unwrap();
@@ -550,19 +566,3 @@ fn prepared_sdk_refuses_missing_stale_corrupt_or_linked_sdk_without_writing() {
 // The signed lists' tests, in a `tests/` folder as horizon-release-sign keeps dist_store's.
 #[path = "../tests/sdk_fetch_dist.rs"]
 mod signed;
-
-#[test]
-fn wasm_boundaries_are_pinned_even_on_a_cache_hit() {
-    let (release, key) = release(None);
-    let base = Base::Folder(release.path().to_owned());
-    let dir = tempfile::tempdir().unwrap();
-    let trust = trusting(key);
-    let sdk = fetch(&base, &trust, BUILD, &dir.path().join("cache"), false).unwrap();
-    assert_eq!(boundary_from(&base, &trust, &sdk).unwrap().core, "original");
-    let file = release.path().join(format!("sdk-{BUILD}/calls.json"));
-    let changed = br#"{"schema":1,"core":"tampered","core_owned":[],"calls":[]}"#;
-    fs::write(&file, changed).unwrap();
-    assert_eq!(boundary_from(&base, &trust, &sdk).unwrap().core, "original");
-    fs::write(sdk.dir.join("calls.json"), changed).unwrap();
-    assert!(boundary_from(&base, &trust, &sdk).is_err());
-}
