@@ -894,3 +894,38 @@ fn tiny_relative_moves_arrive_without_drift_across_congestion_changes() {
         }
     }
 }
+
+#[test]
+fn a_held_head_turn_arrives_once_the_mob_holds_still() {
+    use crate::lan::entity::Tracker;
+    use horizon_protocol::packets::play::RotateHead;
+    let mobs = [17].into_iter().collect();
+    let head = |yaw| -> crate::lan::Body {
+        C::RotateHead(RotateHead {
+            id: 17,
+            head_yaw: yaw,
+        })
+        .encode()
+        .into()
+    };
+    for drain_by_flush in [false, true] {
+        let mut tracker = Tracker::default();
+        for yaw in [1, 2] {
+            let mut out = vec![head(yaw)];
+            mob_flow::pace(&mut tracker, &mut out, &mobs, 1, true);
+            assert!(out.is_empty());
+        }
+        let mut out = vec![];
+        if drain_by_flush {
+            mob_flow::flush(&mut tracker, &mut out);
+        } else {
+            for tick in 2..6 {
+                let mut sent = vec![];
+                mob_flow::pace(&mut tracker, &mut sent, &mobs, tick, false);
+                out.append(&mut sent);
+            }
+        }
+        assert_eq!(out.len(), 1);
+        assert_eq!(&out[0][..], &head(2)[..]);
+    }
+}

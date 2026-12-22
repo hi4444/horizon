@@ -1063,6 +1063,8 @@ pub struct TrackEvent {
 #[derive(Default)]
 pub struct Tracker {
     pub(super) held_moves: crate::fast_hash::FxHashMap<i32, super::hub::mob_flow::Pending>,
+    /// The newest motion and rotation packet held back per mob and packet id.
+    pub(super) held_latest: crate::fast_hash::FxHashMap<(i32, i32), super::Body>,
     seen: crate::fast_hash::FxHashMap<i32, Arc<Tracked>>,
     /// A failed initial general-entity snapshot is retried on its next change,
     /// only for this tracking lifetime and connection.
@@ -1185,6 +1187,7 @@ impl Tracker {
         self.verified.clear();
         self.hide_added.clear();
         self.held_moves.clear();
+        self.held_latest.clear();
         self.pending_general_snapshots.clear();
         let events = &mut self.events;
         events.extend(self.seen.drain().map(|(entity, tracked)| TrackEvent {
@@ -1209,6 +1212,7 @@ impl Tracker {
         };
         self.verified.clear();
         self.held_moves.remove(&id);
+        self.held_latest.retain(|&(held, _), _| held != id);
         self.pending_general_snapshots.remove(&(id as u32));
         self.events.push(TrackEvent {
             start: false,
@@ -2099,6 +2103,11 @@ impl Entities {
                             for id in &removed {
                                 v.tracker.held_moves.remove(id);
                             }
+                        }
+                        if !v.tracker.held_latest.is_empty() {
+                            v.tracker
+                                .held_latest
+                                .retain(|&(id, _), _| !removed.contains(&id));
                         }
                         if !v.tracker.pending_general_snapshots.is_empty() {
                             for &id in &removed {

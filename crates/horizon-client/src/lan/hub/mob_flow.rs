@@ -53,6 +53,7 @@ pub(super) fn pace(
     severe: bool,
 ) {
     let held = &mut tracker.held_moves;
+    let latest = &mut tracker.held_latest;
     let due = |id: i32| tick.wrapping_add(id as u64).is_multiple_of(4);
     let mut filtered = Vec::with_capacity(out.len());
     for body in out.drain(..).flat_map(Body::unpack) {
@@ -72,9 +73,13 @@ pub(super) fn pace(
         }
         match kind {
             pid::SET_ENTITY_MOTION | pid::ROTATE_HEAD | pid::MOVE_ENTITY_ROT => {
+                // Only the newest one matters, but it must still arrive: a mob
+                // that stops turning or moving sends no replacement.
                 if severe || !due(id) {
+                    latest.insert((id, kind), body);
                     continue;
                 }
+                latest.remove(&(id, kind));
             }
             pid::MOVE_ENTITY_POS | pid::MOVE_ENTITY_POS_ROT | pid::ENTITY_POSITION_SYNC => {
                 if kind == pid::MOVE_ENTITY_POS
@@ -97,6 +102,13 @@ pub(super) fn pace(
                 if let Some(prev) = held.remove(&id) {
                     filtered.push(prev.packet(id));
                 }
+                // This packet carries the newer rotation (and, for a sync, motion).
+                if kind != pid::MOVE_ENTITY_POS {
+                    latest.remove(&(id, pid::MOVE_ENTITY_ROT));
+                }
+                if kind == pid::ENTITY_POSITION_SYNC {
+                    latest.remove(&(id, pid::SET_ENTITY_MOTION));
+                }
             }
             _ => {}
         }
@@ -114,10 +126,23 @@ pub(super) fn pace(
         filtered.push(p.packet(id));
         false
     });
+    if !severe {
+        latest.retain(|&(id, _), body| {
+            if !due(id) {
+                return true;
+            }
+            filtered.push(body.clone());
+            false
+        });
+    }
     *out = filtered;
 }
 
+/// Sends everything held, ahead of this tick's newer packets.
 pub(super) fn flush(tracker: &mut Tracker, out: &mut Vec<Body>) {
+    if !tracker.held_latest.is_empty() {
+        out.splice(..0, tracker.held_latest.drain().map(|(_, body)| body));
+    }
     if !tracker.held_moves.is_empty() {
         out.splice(..0, tracker.held_moves.drain().map(|(id, p)| p.packet(id)));
     }
