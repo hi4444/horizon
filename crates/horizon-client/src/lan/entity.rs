@@ -1213,7 +1213,7 @@ impl Tracker {
         };
         self.verified.clear();
         self.held_moves.remove(&id);
-        self.held_latest.retain(|&(held, _), _| held != id);
+        super::hub::mob_flow::forget(&mut self.held_latest, id);
         self.pending_general_snapshots.remove(&(id as u32));
         self.events.push(TrackEvent {
             start: false,
@@ -2106,9 +2106,9 @@ impl Entities {
                             }
                         }
                         if !v.tracker.held_latest.is_empty() {
-                            v.tracker
-                                .held_latest
-                                .retain(|&(id, _), _| !removed.contains(&id));
+                            for &id in &removed {
+                                super::hub::mob_flow::forget(&mut v.tracker.held_latest, id);
+                            }
                         }
                         if !v.tracker.pending_general_snapshots.is_empty() {
                             for &id in &removed {

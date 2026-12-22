@@ -5,6 +5,7 @@ use crate::fast_hash::FxHashSet;
 use crate::lan::{Body, entity::Tracker};
 use horizon_protocol::{
     buf::Reader,
+    head_rotation_sync,
     ids::play::clientbound as pid,
     packets::play::{Clientbound as C, MoveEntity, MoveEntityPos, VecDelta},
 };
@@ -48,6 +49,20 @@ fn small_step(payload: &[u8]) -> Option<([i16; 3], bool)> {
         .then_some((delta, p.0.on_ground))
 }
 
+/// Drops the motion and rotation held for a mob the client no longer tracks.
+pub(in crate::lan) fn forget(
+    latest: &mut crate::fast_hash::FxHashMap<(i32, i32), (Body, u64)>,
+    id: i32,
+) {
+    for kind in [
+        pid::SET_ENTITY_MOTION,
+        pid::ROTATE_HEAD,
+        pid::MOVE_ENTITY_ROT,
+    ] {
+        latest.remove(&(id, kind));
+    }
+}
+
 pub(super) fn pace(
     tracker: &mut Tracker,
     out: &mut Vec<Body>,
@@ -66,6 +81,19 @@ pub(super) fn pace(
             continue;
         };
         let payload = &body[r.position()..];
+        // Exact head yaws go out unpaced, so an older held turn must not follow them.
+        if kind == pid::CUSTOM_PAYLOAD {
+            if let Ok(C::CustomPayload(p)) = C::decode(kind, payload)
+                && p.channel == head_rotation_sync::CHANNEL
+                && let Ok(message) = head_rotation_sync::decode(&p.data)
+            {
+                for head in message.heads {
+                    latest.remove(&(head.id, pid::ROTATE_HEAD));
+                }
+            }
+            filtered.push(body);
+            continue;
+        }
         let Ok(id) = r.varint() else {
             filtered.push(body);
             continue;
@@ -112,6 +140,9 @@ pub(super) fn pace(
                 // so a held motion still has to arrive.
                 if kind != pid::MOVE_ENTITY_POS {
                     latest.remove(&(id, pid::MOVE_ENTITY_ROT));
+                }
+                if kind == pid::ENTITY_POSITION_SYNC {
+                    latest.remove(&(id, pid::ROTATE_HEAD));
                 }
             }
             _ => {}

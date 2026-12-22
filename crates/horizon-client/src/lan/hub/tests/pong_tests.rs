@@ -1167,3 +1167,47 @@ fn a_held_head_turn_arrives_within_a_second_of_sustained_severe_congestion() {
     }
     assert_eq!(sent_on, [20, 41, 62, 83]);
 }
+
+#[test]
+fn a_newer_head_angle_drops_the_held_turn() {
+    use crate::lan::entity::Tracker;
+    use horizon_protocol::head_rotation_sync::{self, Head, Message};
+    use horizon_protocol::packets::custom_payload::CustomPayload;
+    use horizon_protocol::packets::play::{EntityPositionSync, PositionPath, RotateHead};
+    let mobs = [17].into_iter().collect();
+    let turn: crate::lan::Body = C::RotateHead(RotateHead {
+        id: 17,
+        head_yaw: 1,
+    })
+    .encode()
+    .into();
+    let sync: crate::lan::Body = C::EntityPositionSync(EntityPositionSync {
+        id: 17,
+        path: PositionPath::Linear([1.0, 64.0, 1.0]),
+        yaw: 0.0,
+        pitch: 0.0,
+        head_yaw: 90.0,
+        on_ground: true,
+    })
+    .encode()
+    .into();
+    let exact: crate::lan::Body = C::CustomPayload(CustomPayload {
+        channel: head_rotation_sync::CHANNEL.into(),
+        data: head_rotation_sync::encode(&Message {
+            heads: vec![Head { id: 17, yaw: 90.0 }],
+        })
+        .unwrap(),
+    })
+    .encode()
+    .into();
+    for newer in [sync, exact] {
+        let mut tracker = Tracker::default();
+        let mut out = vec![turn.clone()];
+        mob_flow::pace(&mut tracker, &mut out, &mobs, 1, true);
+        let mut out = vec![newer.clone()];
+        mob_flow::pace(&mut tracker, &mut out, &mobs, 2, true);
+        mob_flow::flush(&mut tracker, &mut out);
+        assert_eq!(out.len(), 1);
+        assert_eq!(&out[0][..], &newer[..]);
+    }
+}
