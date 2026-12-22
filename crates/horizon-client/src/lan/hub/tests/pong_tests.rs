@@ -185,6 +185,24 @@ fn chunk_batch_ack_ramps_smoothly_when_healthy_and_decays_when_congested() {
         assert_eq!(hub.guests[0].max_unacknowledged, expected_window);
     }
 
+    // An ACK for a batch sent before a view jump only drains it.
+    hub.guests.update(0, |g| {
+        g.unacknowledged = 1;
+        g.stale_batches = 1;
+        g.chunks_per_tick = 9.0;
+        g.inbox
+            .push_back(InboxItem::uncredited(S::ChunkBatchReceived(
+                ChunkBatchReceived {
+                    chunks_per_tick: 64.0,
+                },
+            )));
+    });
+    let _ = drain(&mut hub);
+    assert_eq!(hub.guests[0].chunks_per_tick, 9.0);
+    assert_eq!(hub.guests[0].max_unacknowledged, 4);
+    assert_eq!(hub.guests[0].unacknowledged, 0);
+    hub.guests.update(0, |g| g.chunks_per_tick = 64.0);
+
     // Congested link (8 excess unanswered pings): ACK decays rate and in-flight window instead
     // of ramping up.
     hub.guests.update(0, |g| {

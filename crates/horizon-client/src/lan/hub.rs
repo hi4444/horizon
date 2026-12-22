@@ -4756,6 +4756,7 @@ impl Hub {
                 g.max_unacknowledged = g.max_unacknowledged.min(1);
                 g.chunks_per_tick = g.chunks_per_tick.min(CHUNK_INITIAL_PER_TICK);
                 g.batch_quota = g.batch_quota.min(CHUNK_INITIAL_PER_TICK);
+                g.stale_batches = g.unacknowledged;
             }
             if g.center_sent.take() != Some((cx, cz)) {
                 g.send(&C::SetChunkCacheCenter(play::SetChunkCacheCenter {
@@ -6500,6 +6501,13 @@ impl Hub {
                             g.max_unacknowledged = 10;
                             return;
                         }
+                        if g.stale_batches > 0 {
+                            g.stale_batches -= 1;
+                            if g.unacknowledged == 0 {
+                                g.batch_quota = 1.0;
+                            }
+                            return;
+                        }
                         let requested = if p.chunks_per_tick.is_nan() {
                             0.01
                         } else {
@@ -6525,8 +6533,11 @@ impl Hub {
                     self.anticheat_pong(i, p.id);
                     let ticks = self.ticks;
                     self.guests.update(i, |g| {
-                        if let Some(record) = g.record.as_deref() {
-                            let unanswered = record.unanswered();
+                        // The pings still out when this one was answered, by tick
+                        // distance: the record's own count misses those sent before
+                        // the first pong made it, and would seed the baseline at 0.
+                        if let Some(last) = g.record.as_deref().and_then(|r| r.last_pinged()) {
+                            let unanswered = last.saturating_sub(u64::from(p.id as u32));
                             match g.chunk_baseline_pings {
                                 None => {
                                     g.chunk_baseline_pings = Some(unanswered);

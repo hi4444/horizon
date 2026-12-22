@@ -566,6 +566,9 @@ pub struct Guest {
     pub max_unacknowledged: u32,
     pub chunks_per_tick: f32,
     pub batch_quota: f32,
+    /// Batches still unacknowledged from before the last view jump: their
+    /// acknowledgements grow neither the rate nor the window.
+    pub stale_batches: u32,
     /// Whether at least one chunk batch has been sent to this guest since login.
     pub first_batch_sent: bool,
     /// Observed baseline unanswered-ping floor for this connection (distinguishes
@@ -1180,6 +1183,7 @@ impl Guest {
             max_unacknowledged: 1,
             chunks_per_tick: 9.0,
             batch_quota: 0.0,
+            stale_batches: 0,
             first_batch_sent: false,
             chunk_baseline_pings: None,
             chunk_baseline_tick: 0,
