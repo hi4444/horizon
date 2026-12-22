@@ -210,7 +210,7 @@ pub(super) fn unverified(package: &Package, path: &Path) -> Result<bool, String>
 mod tests {
     use super::*;
     use crate::browser::horizon::{
-        install_from, install_version, installable, project_of,
+        install_from, install_planned, install_version, installable, project_of,
         tests::{sample, wasm_importing},
         Files,
     };
@@ -373,6 +373,24 @@ built_with = "test"
                 index::sha256_file(&home.join("horizon-mods/coords_hud.hmod")).unwrap(),
                 p.versions[1].file.sha256
             );
+        });
+    }
+
+    #[test]
+    fn the_browser_installs_the_version_that_fits_unless_the_game_changed_meanwhile() {
+        let dir = tempfile::tempdir().unwrap();
+        let index = registry(dir.path());
+        let home = dir.path().join("profile");
+        fs::create_dir_all(&home).unwrap();
+        let install = |publish: Result<(), String>| {
+            let p = &index.projects[0];
+            let check = || publish.clone();
+            install_planned(&index, &Files::LOCAL, p, &home, check, &|_, _| {})
+        };
+        on_build(dir.path(), OLD, || {
+            assert_eq!(install(Err("changed".into())).unwrap_err(), "changed");
+            assert!(!home.join("horizon-mods/coords_hud.hmod").exists());
+            assert_eq!(install(Ok(())).unwrap()[0].version, "1.0.0");
         });
     }
 
