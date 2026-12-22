@@ -1387,7 +1387,7 @@ impl Game<'_> {
         self.world.block_entities.sleep(pos);
     }
     /// Wakes the sleeping hoppers whose suck area (`Hopper.SUCK_AABB`) a dropped
-    /// item's box reaches, once a tick before the hoppers tick.
+    /// item's box reaches, before the pickups and again before the hoppers tick.
     pub(super) fn wake_hoppers_near_items(&mut self) {
         let entities = &mut self.world.block_entities;
         if entities.any_asleep() {
@@ -3119,6 +3119,10 @@ mod brewing_fuel_transfer_tests {
             let containers = game.containers();
             let view = containers.view(pos, false).unwrap();
             assert_eq!(containers.get(&view, 0).unwrap().count, 1);
+            // A provider whose answer changed above wakes it.
+            game.world.block_entities.sleep(pos);
+            game.after_commit_here(crate::game::transactions::After::Capabilities(above));
+            assert!(!game.world.block_entities.is_asleep(&pos));
         });
     }
 
