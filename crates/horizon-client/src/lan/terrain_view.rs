@@ -30,7 +30,9 @@ pub(super) const FACES: [Pos; 6] = [
     (0, 0, 1),
 ];
 const HORIZONTAL: [Column; 4] = [(-1, 0), (1, 0), (0, -1), (0, 1)];
+/// The columns one hub has with the encoders at a time.
 const IN_FLIGHT: usize = 32;
+const MAX_ENCODERS: usize = 4;
 const CACHE_BYTES: usize = 32 << 20;
 const CACHE_COLUMNS: usize = 512;
 
@@ -747,37 +749,72 @@ impl Job {
 
 type Done = (Key, Cached);
 
+/// A job and where its result goes.
+type Task = (Job, mpsc::Sender<Done>);
+
+/// The encoder threads every hub shares: each region has a hub, and threads of a hub's own grew with
+/// the regions, nearly all of them asleep. None if no thread could start; the next column asks again.
+fn encoders() -> Option<mpsc::Sender<Task>> {
+    static POOL: Mutex<Option<mpsc::Sender<Task>>> = Mutex::new(None);
+    let mut pool = POOL.lock().unwrap_or_else(PoisonError::into_inner);
+    if pool.is_none() {
+        let (jobs, work) = mpsc::channel::<Task>();
+        let work = Arc::new(Mutex::new(work));
+        let threads = std::thread::available_parallelism().map_or(1, |n| n.get().min(MAX_ENCODERS));
+        let started = (0..threads)
+            .filter(|index| {
+                let work = work.clone();
+                std::thread::Builder::new()
+                    .name(format!("Terrain view encoder #{index}"))
+                    .spawn(move || encode_loop(&work))
+                    .is_ok()
+            })
+            .count();
+        if started > 0 {
+            *pool = Some(jobs);
+        }
+    }
+    pool.clone()
+}
+
+fn encode_loop(work: &Mutex<mpsc::Receiver<Task>>) {
+    let mut sections = TerrainSections::default();
+    horizon_threads::release_if_asked();
+    loop {
+        let task = work
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .recv_timeout(horizon_threads::RELEASE_POLL);
+        match task {
+            // A panic is one column's: the other hubs still need this thread.
+            Ok((job, reply)) => match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                job.run(&mut sections)
+            })) {
+                // The hub may be gone by now.
+                Ok(done) => drop(reply.send(done)),
+                Err(_) => sections = TerrainSections::default(),
+            },
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+            Err(mpsc::RecvTimeoutError::Disconnected) => return,
+        }
+        horizon_threads::release_if_asked();
+    }
+}
+
 struct Worker {
-    jobs: mpsc::SyncSender<Job>,
+    jobs: mpsc::Sender<Task>,
+    reply: mpsc::Sender<Done>,
     done: mpsc::Receiver<Done>,
 }
 
 impl Worker {
     fn start() -> Option<Self> {
-        let (jobs, work) = mpsc::sync_channel::<Job>(IN_FLIGHT);
         let (reply, done) = mpsc::channel();
-        let work = Arc::new(Mutex::new(work));
-        let workers =
-            std::thread::available_parallelism().map_or(1, |n| if n.get() >= 4 { 2 } else { 1 });
-        let mut started = false;
-        for index in 0..workers {
-            let (work, reply) = (work.clone(), reply.clone());
-            started |= std::thread::Builder::new()
-                .name(format!("Terrain view encoder #{index}"))
-                .spawn(move || {
-                    let mut sections = TerrainSections::default();
-                    loop {
-                        let Ok(job) = work.lock().unwrap().recv() else {
-                            return;
-                        };
-                        if reply.send(job.run(&mut sections)).is_err() {
-                            return;
-                        }
-                    }
-                })
-                .is_ok();
-        }
-        started.then_some(Self { jobs, done })
+        Some(Self {
+            jobs: encoders()?,
+            reply,
+            done,
+        })
     }
 }
 
@@ -883,21 +920,17 @@ impl Resident {
                 protos[i] = (ctx.protos)(at.0, at.1);
             }
         }
-        if self
-            .worker
-            .as_ref()?
-            .jobs
-            .try_send(Job {
-                key: key.clone(),
-                chunk: chunk.clone(),
-                columns,
-                protos,
-                encoder: ctx.encoder.terrain_encoder(),
-                rules: rules.clone(),
-                include_far: ctx.include_far,
-            })
-            .is_ok()
-        {
+        let worker = self.worker.as_ref()?;
+        let job = Job {
+            key: key.clone(),
+            chunk: chunk.clone(),
+            columns,
+            protos,
+            encoder: ctx.encoder.terrain_encoder(),
+            rules: rules.clone(),
+            include_far: ctx.include_far,
+        };
+        if worker.jobs.send((job, worker.reply.clone())).is_ok() {
             self.pending.insert(key.clone());
             #[cfg(test)]
             {
