@@ -1108,3 +1108,60 @@ fn a_held_head_turn_arrives_once_the_mob_holds_still() {
         assert_eq!(&out[0][..], &head(2)[..]);
     }
 }
+
+#[test]
+fn a_landing_mobs_zero_velocity_outlasts_its_position_sync() {
+    use crate::lan::entity::Tracker;
+    use horizon_protocol::packets::play::{EntityPositionSync, PositionPath, SetEntityMotion};
+    let mobs = [17].into_iter().collect();
+    let stopped: crate::lan::Body = C::SetEntityMotion(SetEntityMotion {
+        id: 17,
+        velocity: [0.0; 3],
+    })
+    .encode()
+    .into();
+    let landed: crate::lan::Body = C::EntityPositionSync(EntityPositionSync {
+        id: 17,
+        path: PositionPath::Linear([1.0, 64.0, 1.0]),
+        yaw: 0.0,
+        pitch: 0.0,
+        head_yaw: 0.0,
+        on_ground: true,
+    })
+    .encode()
+    .into();
+    let mut tracker = Tracker::default();
+    let mut out = vec![stopped.clone(), landed.clone()];
+    mob_flow::pace(&mut tracker, &mut out, &mobs, 1, true);
+    assert_eq!(out.len(), 1);
+    assert_eq!(&out[0][..], &landed[..]);
+    out.clear();
+    mob_flow::flush(&mut tracker, &mut out);
+    assert_eq!(out.len(), 1);
+    assert_eq!(&out[0][..], &stopped[..]);
+}
+
+#[test]
+fn a_held_head_turn_arrives_within_a_second_of_sustained_severe_congestion() {
+    use crate::lan::entity::Tracker;
+    use horizon_protocol::packets::play::RotateHead;
+    let mobs = [17].into_iter().collect();
+    let mut tracker = Tracker::default();
+    let mut sent_on = vec![];
+    for tick in 0..100_u64 {
+        // The mob keeps turning, so each held turn is replaced before it is sent.
+        let mut out = vec![
+            C::RotateHead(RotateHead {
+                id: 17,
+                head_yaw: (tick % 90) as i8,
+            })
+            .encode()
+            .into(),
+        ];
+        mob_flow::pace(&mut tracker, &mut out, &mobs, tick, true);
+        if !out.is_empty() {
+            sent_on.push(tick);
+        }
+    }
+    assert_eq!(sent_on, [20, 41, 62, 83]);
+}

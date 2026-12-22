@@ -1063,8 +1063,9 @@ pub struct TrackEvent {
 #[derive(Default)]
 pub struct Tracker {
     pub(super) held_moves: crate::fast_hash::FxHashMap<i32, super::hub::mob_flow::Pending>,
-    /// The newest motion and rotation packet held back per mob and packet id.
-    pub(super) held_latest: crate::fast_hash::FxHashMap<(i32, i32), super::Body>,
+    /// The newest motion and rotation packet held back per mob and packet id, with the
+    /// tick the oldest one it replaced was held on.
+    pub(super) held_latest: crate::fast_hash::FxHashMap<(i32, i32), (super::Body, u64)>,
     seen: crate::fast_hash::FxHashMap<i32, Arc<Tracked>>,
     /// A failed initial general-entity snapshot is retried on its next change,
     /// only for this tracking lifetime and connection.

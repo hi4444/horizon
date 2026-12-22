@@ -9,6 +9,9 @@ use horizon_protocol::{
     packets::play::{Clientbound as C, MoveEntity, MoveEntityPos, VecDelta},
 };
 
+/// The longest a motion or rotation waits, however congested the link stays.
+const MAX_HELD_TICKS: u64 = 20;
+
 pub(in crate::lan) struct Pending {
     delta: [i16; 3],
     ground: bool,
@@ -76,7 +79,10 @@ pub(super) fn pace(
                 // Only the newest one matters, but it must still arrive: a mob
                 // that stops turning or moving sends no replacement.
                 if severe || !due(id) {
-                    latest.insert((id, kind), body);
+                    latest
+                        .entry((id, kind))
+                        .and_modify(|(held, _)| *held = body.clone())
+                        .or_insert_with(|| (body.clone(), tick));
                     continue;
                 }
                 latest.remove(&(id, kind));
@@ -102,12 +108,10 @@ pub(super) fn pace(
                 if let Some(prev) = held.remove(&id) {
                     filtered.push(prev.packet(id));
                 }
-                // This packet carries the newer rotation (and, for a sync, motion).
+                // This packet carries the newer rotation. A position sync has no velocity,
+                // so a held motion still has to arrive.
                 if kind != pid::MOVE_ENTITY_POS {
                     latest.remove(&(id, pid::MOVE_ENTITY_ROT));
-                }
-                if kind == pid::ENTITY_POSITION_SYNC {
-                    latest.remove(&(id, pid::SET_ENTITY_MOTION));
                 }
             }
             _ => {}
@@ -126,22 +130,20 @@ pub(super) fn pace(
         filtered.push(p.packet(id));
         false
     });
-    if !severe {
-        latest.retain(|&(id, _), body| {
-            if !due(id) {
-                return true;
-            }
-            filtered.push(body.clone());
-            false
-        });
-    }
+    latest.retain(|&(id, _), (body, since)| {
+        if tick.saturating_sub(*since) < MAX_HELD_TICKS && (severe || !due(id)) {
+            return true;
+        }
+        filtered.push(body.clone());
+        false
+    });
     *out = filtered;
 }
 
 /// Sends everything held, ahead of this tick's newer packets.
 pub(super) fn flush(tracker: &mut Tracker, out: &mut Vec<Body>) {
     if !tracker.held_latest.is_empty() {
-        out.splice(..0, tracker.held_latest.drain().map(|(_, body)| body));
+        out.splice(..0, tracker.held_latest.drain().map(|(_, (body, _))| body));
     }
     if !tracker.held_moves.is_empty() {
         out.splice(..0, tracker.held_moves.drain().map(|(id, p)| p.packet(id)));
