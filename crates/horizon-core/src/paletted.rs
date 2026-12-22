@@ -712,6 +712,14 @@ impl PalettedContainer {
             }
         }
     }
+    /// The value of a single-value palette, read without touching any words.
+    #[inline]
+    pub fn single(&self) -> Option<u32> {
+        match self.palette {
+            Palette::Single(value) => Some(value),
+            _ => None,
+        }
+    }
     /// The value when every entry is equal, without the palette having to be
     /// minimal.
     pub fn uniform(&self) -> Option<u32> {

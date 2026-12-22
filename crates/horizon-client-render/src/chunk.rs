@@ -1601,6 +1601,15 @@ impl Chunk {
     pub fn biome(&self, x: i32, y: i32, z: i32) -> u16 {
         biome_in_sections(self.min_y, &self.sections, x, y, z)
     }
+    /// The one biome of the section [`Self::biome`] reads at `y`, when its
+    /// palette says it holds just one; and that section's index.
+    #[inline]
+    pub fn section_single_biome(&self, y: i32) -> (usize, Option<u16>) {
+        let y = (y - self.min_y).clamp(0, self.sections.len() as i32 * 16 - 1);
+        let section = (y >> 4) as usize;
+        let single = self.sections[section].biomes.single();
+        (section, single.map(|biome| biome as u16))
+    }
     /// Whether the column holds a biome per block (from a 26.4 server) rather than per quart cell:
     /// its biomes are read as they are, with no zoom.
     pub fn block_biomes(&self) -> bool {

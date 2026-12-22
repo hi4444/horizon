@@ -3,6 +3,7 @@
 //! `VanillaSpawnRulesOracle` and prints `mobs::spawn_rules`' answers.
 //!
 //! usage: spawn_rules_fixture RESOURCES INPUT OUTPUT
+use horizon_client::fast_hash::FxHashMap;
 use horizon_client::{
     assets::Assets,
     blocks::BlockFacts,
@@ -139,7 +140,7 @@ impl NaturalLevel for Column<'_> {
         _x: i32,
         _y: i32,
         _z: i32,
-    ) -> Option<&HashMap<String, Vec<horizon_client::biome::SpawnEntry>>> {
+    ) -> Option<&FxHashMap<String, Vec<horizon_client::biome::SpawnEntry>>> {
         None
     }
     fn spawn_cost(&self, _entity: &str, _x: i32, _y: i32, _z: i32) -> Option<SpawnCost> {

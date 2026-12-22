@@ -2,6 +2,7 @@
 //! it reads, the spawning chunks and caps of `ServerChunkCache.tickChunks`,
 //! and the mobs it adds (finalized with the game's `finalizeSpawn`).
 use super::{Dim, Game, creatures::Finalized, structures::reaches_in};
+use horizon_client::fast_hash::FxHashMap;
 use horizon_client::vanillagen::VanillaTerrain;
 use horizon_client::{
     biome::{BiomeInfo, SpawnEntry},
@@ -962,7 +963,7 @@ impl<H: LevelHost> Level<'_, H> {
     fn biome(&self, x: i32, y: i32, z: i32) -> Option<&BiomeInfo> {
         Some(self.w.biomes.get(self.w.world.noise_biome(x, y, z)?))
     }
-    /// The block whose noise cell `BiomeManager.getBiome` reads.
+    /// A block whose noise cell holds the biome `BiomeManager.getBiome` reads.
     fn zoomed(&self, x: i32, y: i32, z: i32) -> [i32; 3] {
         let pos = BlockPos::new(x, y, z);
         if let Some((last, result)) = self.last_zoom.get()
@@ -970,9 +971,13 @@ impl<H: LevelHost> Level<'_, H> {
         {
             return result;
         }
-        let zoom = self.host.biome_zoom;
-        let [qx, qy, qz] = zoom.quart_at_block(pos);
-        let result = [qx << 2, qy << 2, qz << 2];
+        // Most blocks are inside one biome, where the zoom's choice can't matter.
+        let result = self.w.world.agreed_zoom_cell(x, y, z).unwrap_or_else(|| {
+            self.host
+                .biome_zoom
+                .quart_at_block(pos)
+                .map(|quart| quart << 2)
+        });
         self.last_zoom.set(Some((pos, result)));
         result
     }
@@ -1286,7 +1291,7 @@ impl<H: LevelHost> NaturalLevel for Level<'_, H> {
     }
     // The `natural_mob_spawns` attribute reads the zoomed biome
     // (fullResolutionBiomes), the spawn probability the noise cell.
-    fn biome_spawns(&self, x: i32, y: i32, z: i32) -> Option<&HashMap<String, Vec<SpawnEntry>>> {
+    fn biome_spawns(&self, x: i32, y: i32, z: i32) -> Option<&FxHashMap<String, Vec<SpawnEntry>>> {
         self.zoomed_biome(x, y, z).map(|b| &b.spawns)
     }
     fn spawn_cost(&self, entity: &str, x: i32, y: i32, z: i32) -> Option<SpawnCost> {
