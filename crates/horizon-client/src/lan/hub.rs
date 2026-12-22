@@ -1167,10 +1167,15 @@ impl Hub {
             self.anticheat = from.anticheat.as_ref().map(|a| Box::new(a.for_region()));
         } else if let (Some(own), Some(server)) =
             (self.anticheat.as_deref_mut(), from.anticheat.as_deref())
-            && own.config != server.config
         {
+            #[cfg(any(test, feature = "test-anticheat-clock"))]
+            {
+                own.test_now_ms = server.test_now_ms;
+            }
             // A live change of the settings reaches the players of every region.
-            own.config = server.config.clone();
+            if own.config != server.config {
+                own.config = server.config.clone();
+            }
         }
     }
 
@@ -3282,6 +3287,9 @@ impl Hub {
                         sink.alert_level().max(1),
                         self.quarantine_enabled(),
                     );
+                }
+                if let Some(level) = self.anticheat_command_level() {
+                    super::commands::with_anticheat_tools(&mut extra, level);
                 }
                 tree.packet_with_features(
                     permission,
