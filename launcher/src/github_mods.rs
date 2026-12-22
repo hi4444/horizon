@@ -1014,6 +1014,7 @@ pub fn plan_for(home: &Path, selected: &[Packed]) -> Result<Plan, String> {
     let installed = installed_mods(home);
     let folder = unique_scratch("registry-requirements");
     fs::create_dir_all(&folder).map_err(|e| format!("{}: {e}", folder.display()))?;
+    let mut refused = std::collections::HashSet::new();
     let plan = plan_with_fetcher(
         &selected_nodes,
         &installed,
@@ -1037,15 +1038,15 @@ pub fn plan_for(home: &Path, selected: &[Packed]) -> Result<Plan, String> {
                     dep.id, dep.version, package.manifest.id, package.manifest.version
                 ));
             }
-            if crate::browser::horizon::dependency_refusal(
+            if crate::browser::horizon::dependency_refused(
                 &dep.id,
                 &dep.version,
                 &dep.sha256,
                 &package,
                 &path,
-            )?
-            .is_some()
-            {
+                refused.contains(&dep.id),
+            )? {
+                refused.insert(dep.id.clone());
                 return Ok(None);
             }
             Ok(Some(requirements_of(&package.manifest)))

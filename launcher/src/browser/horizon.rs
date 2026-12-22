@@ -1368,7 +1368,8 @@ impl<'a> InstallPlanner<'a> {
     }
 
     /// Try only eligible versions, keeping an installed dependency when it still fits.
-    /// No fallback on a bad download or malformed package, only a proven incompatibility.
+    /// No fallback on a bad download or malformed package, only a proven incompatibility, and
+    /// then never to an older build whose SDK this game cannot be compared with.
     fn choose<'w>(
         &mut self,
         p: &'w index::Project,
@@ -1385,9 +1386,12 @@ impl<'a> InstallPlanner<'a> {
                 })
         })) {
             if !self.installable_now(p, v) {
+                if let Some(why) = wasm::listed(v).filter(|_| v.targets(&p.kind, GAME)) {
+                    refused.get_or_insert(format!("{}: {why}", p.name));
+                }
                 continue;
             }
-            if let Some(why) = self.probe(p, v)? {
+            if let Some(why) = self.probe(p, v, refused.as_deref())? {
                 refused.get_or_insert(why);
             } else {
                 return Ok(Some(v));
@@ -1399,7 +1403,14 @@ impl<'a> InstallPlanner<'a> {
         }
     }
 
-    fn probe(&mut self, p: &index::Project, v: &index::Version) -> Result<Option<String>, String> {
+    /// Why `v` can't be installed, checked in its own file. `refused` is why a newer version
+    /// couldn't be, when this one is only a fallback for it.
+    fn probe(
+        &mut self,
+        p: &index::Project,
+        v: &index::Version,
+        refused: Option<&str>,
+    ) -> Result<Option<String>, String> {
         let Some(downloads) = &mut self.downloads else {
             return Ok(None);
         };
@@ -1426,7 +1437,12 @@ impl<'a> InstallPlanner<'a> {
         };
         index::check_file(self.index, p, v, &path)?;
         let package = horizon_platform::mod_package::Package::read(&path)?;
-        let why = package_refusal(p, v, &package, &path)?;
+        let mut why = package_refusal(p, v, &package, &path)?;
+        if let (None, Some(newer)) = (&why, refused) {
+            if wasm::unverified(&package, &path)? {
+                why = Some(newer.to_owned());
+            }
+        }
         if installed.is_none() {
             if why.is_none() {
                 downloads.paths.insert(v.file.sha256.clone(), path);
@@ -1567,7 +1583,7 @@ impl<'a> InstallPlanner<'a> {
                             &[("mod", &dep.name), ("version", &dep_version.version)],
                         ));
                     }
-                    if let Some(why) = self.probe(dep, dep_version)? {
+                    if let Some(why) = self.probe(dep, dep_version, None)? {
                         return Err(format!("{}: {why}", dep.name));
                     }
                 }
@@ -1672,20 +1688,21 @@ fn pinned_version<'a>(
 }
 
 /// Check the exact file fetched during GitHub dependency planning with
-/// the same build and manifest rules used by the registry installer.
-pub(crate) fn dependency_refusal(
+/// the same build and manifest rules used by the registry installer. `fallback`: a newer
+/// version was refused, so one this game cannot be compared with is refused too.
+pub(crate) fn dependency_refused(
     id: &str,
     version: &str,
     sha256: &str,
     package: &horizon_platform::mod_package::Package,
     path: &Path,
-) -> Result<Option<String>, String> {
+    fallback: bool,
+) -> Result<bool, String> {
     let index = index()?;
     let (p, v) = pinned_version(&index, id, version, sha256)?;
-    if p.kind == index::Kind::Mod {
-        return package_refusal(p, v, package, path);
-    }
-    Ok(None)
+    Ok(p.kind == index::Kind::Mod
+        && (package_refusal(p, v, package, path)?.is_some()
+            || fallback && wasm::unverified(package, path)?))
 }
 
 /// Downloads the pinned registry version `version` of `id` into `folder` and checks it against

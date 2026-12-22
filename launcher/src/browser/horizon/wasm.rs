@@ -194,6 +194,18 @@ pub(super) fn inspect(package: &Package, path: &Path) -> Result<Option<String>, 
     Ok(None)
 }
 
+/// Whether the game's SDK description is published and the package's is not, so nothing shows
+/// they fit. The game decides about such a build; it is no fallback for a refused newer one.
+pub(super) fn unverified(package: &Package, path: &Path) -> Result<bool, String> {
+    let sdk = index::Wasm::inspect(package, path)?.map(|wasm| wasm.sdk);
+    let (Some(sdk), Some(target)) = (sdk, crate::game_shader_api::wasm_target()) else {
+        return Ok(false);
+    };
+    Ok(target
+        .game()
+        .is_some_and(|game| sdk.is_none_or(|sdk| !game.pins.contains_key(&sdk))))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -362,6 +374,42 @@ built_with = "test"
                 p.versions[1].file.sha256
             );
         });
+    }
+
+    #[test]
+    fn a_refused_version_never_falls_back_to_one_the_game_cannot_be_compared_with() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut index = registry(dir.path());
+        let home = dir.path().join("profile");
+        fs::create_dir_all(&home).unwrap();
+        const THIRD: &str = "3333333333333333333333333333333333333333";
+        let on = |index: &index::Index| {
+            let item = project_of(index, &index.projects[0]).unwrap();
+            crate::game_shader_api::tests::with_game(&[], || {
+                let mut selected = game(dir.path(), OLD);
+                // A third build with the old transport. The older version's own SDK published
+                // no description.
+                selected.build = THIRD.into();
+                let pin = selected.pins.remove(OLD).unwrap();
+                selected.pins.insert(THIRD.into(), pin);
+                let target = crate::game_shader_api::wasm_target().unwrap();
+                assert!(target.game.set(Some(selected)).is_ok());
+                install_from(index, &Files::LOCAL, &item, &home, &|_, _| {})
+                    .map(|done| done[0].version.clone())
+            })
+        };
+        let error = on(&index).unwrap_err();
+        assert!(error.contains("incompatible"), "{error}");
+        assert!(!home.join("horizon-mods/coords_hud.hmod").exists());
+        // The same answer when the index already says the newer version doesn't fit.
+        index.projects[0].versions[0].wasm = Some(index::Wasm {
+            sdk: Some(NEW.into()),
+            ..Default::default()
+        });
+        assert!(on(&index).is_err());
+        // A build with nothing newer to stand in for is still the game's to judge.
+        index.projects[0].versions.remove(0);
+        assert_eq!(on(&index).unwrap(), "1.0.0");
     }
 
     #[test]
